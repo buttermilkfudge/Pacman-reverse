@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Ghost Hunt PWA</title>
+    <link rel="manifest" href="data:application/manifest+json,{%22name%22:%22GhostHunt%22,%22short_name%22:%22GhostHunt%22,%22start_url%22:%22.%22,%22display%22:%22standalone%22,%22background_color%22:%22%23000%22}">
+    <style>
+        body { background: #111; color: white; display: flex; flex-direction: column; align-items: center; font-family: sans-serif; margin: 0; overflow: hidden; }
+        canvas { border: 4px solid #222; background: #000; max-width: 95vw; max-height: 80vh; touch-action: none; }
+        .ui { padding: 10px; text-align: center; }
+        .controls { font-size: 0.8em; color: #888; }
+    </style>
+</head>
+<body>
+    <div class="ui">
+        <h2>YOU ARE THE GHOST</h2>
+        <div id="status">Catch Pac-Man!</div>
+    </div>
+    <canvas id="gameCanvas"></canvas>
+    <div class="ui controls">Use ARROWS or SWIPE to move Blinky</div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const TILE = 20;
+        const GRID_W = 19;
+        const GRID_H = 21;
+        canvas.width = TILE * GRID_W;
+        canvas.height = TILE * GRID_H;
+
+        // Simple Maze: 1 = Wall, 0 = Pellet
+        let maze = [
+            [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],
+            [1,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,1],
+            [1,0,1,1,0,1,1,1,0,1,0,1,1,1,0,1,1,0,1],
+            [1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1],
+            [1,0,1,1,0,1,0,1,1,1,1,1,0,1,0,1,1,0,1],
+            [1,0,0,0,0,1,0,0,0,1,0,0,0,1,0,0,0,0,1],
+            [1,1,1,1,0,1,1,1,0,1,0,1,1,1,0,1,1,1,1],
+            [1,1,1,1,0,1,0,0,0,0,0,0,0,1,0,1,1,1,1],
+            [1,1,1,1,0,1,0,1,1,0,1,1,0,1,0,1,1,1,1],
+            [0,0,0,0,0,0,0,1,0,0,0,1,0,0,0,0,0,0,0], // Warp zone
+            [1,1,1,1,0,1,0,1,1,1,1,1,0,1,0,1,1,1,1],
+            [1,1,1,1,0,1,0,0,0,0,0,0,0,1,0,1,1,1,1],
+            [1,0,0,0,0,0,0,1,1,1,1,1,0,0,0,0,0,0,1],
+            [1,0,1,1,1,1,0,0,0,1,0,0,0,1,1,1,1,0,1],
+            [1,0,0,0,1,0,0,1,0,0,0,1,0,0,1,0,0,0,1],
+            [1,1,1,0,1,0,1,1,1,0,1,1,1,0,1,0,1,1,1],
+            [1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1],
+            [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1]
+        ];
+
+        let ghost = { x: 9, y: 15, dx: 0, dy: 0, color: 'red' };
+        let pacman = { x: 9, y: 1, dx: 1, dy: 0 };
+        let gameOver = false;
+
+        function draw() {
+            ctx.fillStyle = 'black';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            // Draw Maze
+            for(let y=0; y<maze.length; y++) {
+                for(let x=0; x<maze[y].length; x++) {
+                    if(maze[y][x] === 1) {
+                        ctx.fillStyle = '#111199';
+                        ctx.fillRect(x*TILE+2, y*TILE+2, TILE-4, TILE-4);
+                    } else if(maze[y][x] === 0) {
+                        ctx.fillStyle = '#ffb8ae';
+                        ctx.beginPath();
+                        ctx.arc(x*TILE + TILE/2, y*TILE + TILE/2, 2, 0, Math.PI*2);
+                        ctx.fill();
+                    }
+                }
+            }
+
+            // Draw Ghost (Player)
+            ctx.fillStyle = ghost.color;
+            ctx.fillRect(ghost.x*TILE+2, ghost.y*TILE+2, TILE-4, TILE-4);
+            
+            // Draw Pacman (AI)
+            ctx.fillStyle = 'yellow';
+            ctx.beginPath();
+            ctx.arc(pacman.x*TILE + TILE/2, pacman.y*TILE + TILE/2, TILE/2 - 2, 0.2 * Math.PI, 1.8 * Math.PI);
+            ctx.lineTo(pacman.x*TILE + TILE/2, pacman.y*TILE + TILE/2);
+            ctx.fill();
+        }
+
+        function update() {
+            if(gameOver) return;
+
+            // Move Player Ghost
+            let nextGX = ghost.x + ghost.dx;
+            let nextGY = ghost.y + ghost.dy;
+            if(maze[nextGY] && maze[nextGY][nextGX] !== 1) {
+                ghost.x = nextGX; ghost.y = nextGY;
+            }
+
+            // Pac-Man AI: Simple "Avoid Ghost" + "Eat Pellet" logic
+            let directions = [{x:1,y:0},{x:-1,y:0},{x:0,y:1},{x:0,y:-1}];
+            let bestDir = directions[Math.floor(Math.random() * directions.length)];
+            let maxDist = -1;
+
+            directions.forEach(d => {
+                let nx = pacman.x + d.x;
+                let ny = pacman.y + d.y;
+                if(maze[ny] && maze[ny][nx] !== 1) {
+                    let distToGhost = Math.abs(nx - ghost.x) + Math.abs(ny - ghost.y);
+                    if(distToGhost > maxDist) {
+                        maxDist = distToGhost;
+                        bestDir = d;
+                    }
+                }
+            });
+            pacman.x += bestDir.x;
+            pacman.y += bestDir.y;
+
+            // Check Win/Loss
+            if(pacman.x === ghost.x && pacman.y === ghost.y) {
+                document.getElementById('status').innerText = "CAUGHT HIM! YOU WIN!";
+                gameOver = true;
+            }
+
+            // Pellet eating
+            if(maze[pacman.y][pacman.x] === 0) maze[pacman.y][pacman.x] = 2;
+            
+            draw();
+        }
+
+        window.addEventListener('keydown', e => {
+            if(e.key === 'ArrowUp') { ghost.dx = 0; ghost.dy = -1; }
+            if(e.key === 'ArrowDown') { ghost.dx = 0; ghost.dy = 1; }
+            if(e.key === 'ArrowLeft') { ghost.dx = -1; ghost.dy = 0; }
+            if(e.key === 'ArrowRight') { ghost.dx = 1; ghost.dy = 0; }
+        });
+
+        // Touch handling for PWA
+        let touchStart = null;
+        canvas.addEventListener('touchstart', e => touchStart = e.touches[0]);
+        canvas.addEventListener('touchend', e => {
+            let dx = e.changedTouches[0].clientX - touchStart.clientX;
+            let dy = e.changedTouches[0].clientY - touchStart.clientY;
+            if(Math.abs(dx) > Math.abs(dy)) {
+                ghost.dx = dx > 0 ? 1 : -1; ghost.dy = 0;
+            } else {
+                ghost.dy = dy > 0 ? 1 : -1; ghost.dx = 0;
+            }
+        });
+
+        setInterval(update, 200);
+
+        // Service Worker Registration for PWA Offline support
+        if ('serviceWorker' in navigator) {
+            navigator.serviceWorker.register('sw.js').catch(() => {});
+        }
+    </script>
+</body>
+</html>
